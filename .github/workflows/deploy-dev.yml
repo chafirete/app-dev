@@ -1,0 +1,70 @@
+name: Dev Deploy & Draft Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "version.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  deploy-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app-dev
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Bump version.txt
+        id: bump
+        run: |
+          CURRENT=$(tr -d '[:space:]' < version.txt)
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${CURRENT:-0.0.0}"
+          PATCH=$((PATCH + 1))
+          NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          TAG="v${NEW_VERSION}"
+          echo "$NEW_VERSION" > version.txt
+          echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Commit bumped version.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.txt
+          git commit -m "chore: bump version to ${{ steps.bump.outputs.version }}"
+          git push origin main
+
+      - name: Generate unique artifact
+        run: |
+          mkdir -p dist
+          {
+            echo "version=${{ steps.bump.outputs.version }}"
+            echo "sha=${{ github.sha }}"
+            echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > dist/artifact.txt
+
+      - name: Deploy to dev (simulated)
+        run: |
+          echo "=== DEPLOY DEV ==="
+          cat dist/artifact.txt
+
+      - name: Create draft release in app-prod
+        env:
+          GH_TOKEN: ${{ secrets.APP_PROD_RELEASE_TOKEN }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            -R "chafirete/app-prod" \
+            --draft \
+            --target main \
+            --title "Release $TAG" \
+            --notes "Draft generado desde app-dev (versión $VERSION, commit ${GITHUB_SHA:0:7})." \
+            dist/artifact.txt
